@@ -229,6 +229,7 @@ set(LEMON_BACKENDS
     "whispercpp|whispercpp"
     "moonshine|moonshine"
     "kokoro|kokoro"
+    "irodori|irodori"
     "sd-cpp|sdcpp"
     "flm|fastflowlm"
     "ryzenai-llm|ryzenai"

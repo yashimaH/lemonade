@@ -2496,6 +2496,33 @@
         ],
         "size": 0.354
     },
+    "Irodori-TTS-v5-PDD-2step": {
+        "checkpoint": "sakasegawa/Irodori-TTS-v5-Small-PDD-2step-GGUF:Irodori-TTS-1.3B-PDD-2step-v5-Q8_0.gguf",
+        "recipe": "irodori",
+        "suggested": true,
+        "labels": [
+            "tts"
+        ],
+        "size": 1.76
+    },
+    "Irodori-TTS-v5-PDD-4step": {
+        "checkpoint": "sakasegawa/Irodori-TTS-v5-Small-PDD-4step-GGUF:Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf",
+        "recipe": "irodori",
+        "suggested": false,
+        "labels": [
+            "tts"
+        ],
+        "size": 1.76
+    },
+    "Irodori-TTS-v5-Small-MF": {
+        "checkpoint": "sakasegawa/Irodori-TTS-v5-Small-MF-GGUF:Irodori-TTS-1.3B-MF-v5-Q8_0.gguf",
+        "recipe": "irodori",
+        "suggested": false,
+        "labels": [
+            "tts"
+        ],
+        "size": 1.65
+    },
     "ThinkSound-SFX": {
         "checkpoints": {
             "main": "ilintar/thinksound-gguf:dit-bf16.gguf",

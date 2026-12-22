@@ -14,6 +14,7 @@ the generator instead. Prose outside the markers is preserved. -->
 | `flm` | FastFlowLM NPU | no | yes | npu |
 | `gufo` | Gufo | no | yes | rocm |
 | `halogen` | Halogen | no | yes | rocm |
+| `irodori` | Irodori-TTS | yes | no | cpu, npu |
 | `kokoro` | Kokoro | no | no | cpu, metal |
 | `llamacpp` | Llama.cpp GPU | yes | yes | cpu, cuda, halobox, metal, nathanw, rocm, system, vulkan |
 | `llamacpp-hrx` | HRX GPU | no | yes | hrx |
@@ -48,6 +49,8 @@ Each backend has a tier and a format; see [Backend Tiers and Formats](../api/lem
 | `gufo` | rocm | guest | container | linux | amd_gpu (gfx1151) |
 | `gufo` | rocm | guest | native | windows | amd_gpu (gfx1151) |
 | `halogen` | rocm | guest | container | linux | amd_gpu (gfx1151) |
+| `irodori` | npu | experimental | native | windows | amd_npu (XDNA2) |
+| `irodori` | cpu | experimental | native | linux, windows | cpu (x86_64) |
 | `kokoro` | metal | core | native | macos | metal |
 | `kokoro` | cpu | core | native | linux, windows | cpu (x86_64) |
 | `llamacpp` | system | core | native | linux | cpu (arm64, x86_64) |
@@ -137,6 +140,15 @@ Each backend has a tier and a format; see [Backend Tiers and Formats](../api/lem
 | `ctx_size` | `--ctx-size` | SIZE | -1 | Context size for the model |
 | `gufo_args` | `--gufo-args` | ARGS | "" | Custom arguments to pass to gufo serve |
 | `parallel_requests` | `--parallel-requests` | SIZE | 0 | Chat requests that run at the same time in total, each with the full context size (1-8; 0 = backend default, usually one); reload required |
+
+#### `irodori` — Irodori-TTS
+
+| Option | CLI flag | Type | Default | Description |
+|--------|----------|------|---------|-------------|
+| `irodori_backend` | `--irodori` | BACKEND | "" | Irodori-TTS backend to use (npu or cpu) |
+| `irodori_args` | `--irodori-args` | ARGS | "" | Custom arguments to pass to irodori-cpu serve |
+| `codec_decoder` | — | DECODER | fast-24k | Default Irodori codec decoder (fast-24k, w384-48k, w768-48k, original) |
+| `irodori_threads` | — | SIZE | 2 | CPU threads for irodori-cpu (low value recommended for background NPU mode) |
 
 #### `llamacpp` — Llama.cpp GPU
 

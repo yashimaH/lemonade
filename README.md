@@ -313,7 +313,7 @@ Lemonade supports multiple inference engines for LLM, speech, TTS, and image gen
       <td>Windows, Linux, macOS</td>
     </tr>
     <tr>
-      <td rowspan="4"><strong>Text-to-speech</strong></td>
+      <td rowspan="6"><strong>Text-to-speech</strong></td>
       <td rowspan="2"><code>kokoro</code></td>
       <td><code>metal</code></td>
       <td>Apple Silicon GPU</td>
@@ -321,6 +321,17 @@ Lemonade supports multiple inference engines for LLM, speech, TTS, and image gen
     </tr>
     <tr>
       <td><code>cpu</code></td>
+      <td><code>x86_64</code> CPU</td>
+      <td>Windows, Linux</td>
+    </tr>
+    <tr>
+      <td rowspan="2"><code>irodori</code></td>
+      <td><code>npu</code>†</td>
+      <td>XDNA2 NPU</td>
+      <td>Windows</td>
+    </tr>
+    <tr>
+      <td><code>cpu</code>†</td>
       <td><code>x86_64</code> CPU</td>
       <td>Windows, Linux</td>
     </tr>

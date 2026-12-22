@@ -728,5 +728,9 @@
     "vulkan": "v0.3.0",
     "cuda": "v0.3.0"
   },
+  "irodori": {
+    "npu": "0.2.1-npu",
+    "cpu": "0.2.1-npu"
+  },
   "clear_bin_if_lemonade_below": "9.4.0"
 }

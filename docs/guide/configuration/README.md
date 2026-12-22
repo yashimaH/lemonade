@@ -79,6 +79,14 @@ When `lemond` starts, effective configuration is resolved by deep-merging settin
   },
   "inference_io_idle_timeout_seconds": -1,
   "inhibit_suspend": true,
+  "irodori": {
+    "args": "",
+    "backend": "auto",
+    "cpu_args": "",
+    "cpu_bin": "builtin",
+    "npu_args": "",
+    "npu_bin": "builtin"
+  },
   "kokoro": {
     "cpu_bin": "builtin"
   },

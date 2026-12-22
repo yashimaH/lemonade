@@ -420,6 +420,13 @@ The following options are available depending on the recipe being used:
 |--------|-------------|---------|
 | `--moonshine-args ARGS` | Custom arguments to pass to moonshine-server | `""` |
 
+#### Irodori-TTS (`irodori` recipe)
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--irodori BACKEND` | Irodori-TTS backend to use (npu or cpu) | Auto-detected |
+| `--irodori-args ARGS` | Custom arguments to pass to irodori-cpu serve | `""` |
+
 #### StableDiffusion.cpp (`sd-cpp` recipe)
 
 | Option | Description | Default |
