@@ -232,7 +232,8 @@ json FastFlowLMServer::chat_completion(const json& request) {
     json modified_request = request;
     modified_request["model"] = checkpoint_;
 
-    std::lock_guard<std::mutex> npu_guard(npu_inference_mutex());
+    auto npu_guard = wait_for_npu(current_request_cancel_context());
+    if (!npu_guard) return ErrorResponse::create("Request cancelled by client", ErrorType::INVALID_REQUEST);
     return forward_request("/v1/chat/completions", modified_request);
 }
 
@@ -248,7 +249,8 @@ json FastFlowLMServer::completion(const json& request) {
     json modified_request = request;
     modified_request["model"] = checkpoint_;
 
-    std::lock_guard<std::mutex> npu_guard(npu_inference_mutex());
+    auto npu_guard = wait_for_npu(current_request_cancel_context());
+    if (!npu_guard) return ErrorResponse::create("Request cancelled by client", ErrorType::INVALID_REQUEST);
     return forward_request("/v1/completions", modified_request);
 }
 
@@ -264,7 +266,8 @@ json FastFlowLMServer::embeddings(const json& request) {
     // like chat_completions/completions above. Fixes #3889.
     json modified_request = request;
     modified_request["model"] = checkpoint_;
-    std::lock_guard<std::mutex> npu_guard(npu_inference_mutex());
+    auto npu_guard = wait_for_npu(current_request_cancel_context());
+    if (!npu_guard) return ErrorResponse::create("Request cancelled by client", ErrorType::INVALID_REQUEST);
     return forward_request("/v1/embeddings", modified_request);
 }
 
@@ -330,7 +333,8 @@ json FastFlowLMServer::audio_transcriptions(const json& request) {
             fields.push_back({"temperature", std::to_string(request["temperature"].get<double>()), "", ""});
         }
 
-        std::lock_guard<std::mutex> npu_guard(npu_inference_mutex());
+        auto npu_guard = wait_for_npu(current_request_cancel_context());
+        if (!npu_guard) return ErrorResponse::create("Request cancelled by client", ErrorType::INVALID_REQUEST);
         return forward_multipart_request("/v1/audio/transcriptions", fields);
 
     } catch (const std::exception& e) {
@@ -394,7 +398,8 @@ nlohmann::ordered_json FastFlowLMServer::systemone(const nlohmann::ordered_json&
 nlohmann::ordered_json FastFlowLMServer::decide(const nlohmann::ordered_json& body) {
     nlohmann::ordered_json response;
     {
-        std::lock_guard<std::mutex> npu_guard(npu_inference_mutex());
+        auto npu_guard = wait_for_npu(current_request_cancel_context());
+        if (!npu_guard) return ErrorResponse::create("Request cancelled by client", ErrorType::INVALID_REQUEST);
         response = forward_ordered_request("/v1/systemone", body);
     }
     if (response.contains("error")) {
@@ -441,7 +446,8 @@ void FastFlowLMServer::forward_streaming_request(const std::string& endpoint,
 
     // FLM requires the checkpoint name in the model field (e.g., "gemma3:4b"),
     // not the Lemonade model name (e.g., "Gemma3-4b-it-FLM")
-    std::lock_guard<std::mutex> npu_guard(npu_inference_mutex());
+    auto npu_guard = wait_for_npu(current_request_cancel_context());
+    if (!npu_guard) return;
     try {
         json request = json::parse(request_body);
         request["model"] = checkpoint_;

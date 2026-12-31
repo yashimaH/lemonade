@@ -148,7 +148,7 @@ Each backend has a tier and a format; see [Backend Tiers and Formats](../api/lem
 | `irodori_backend` | `--irodori` | BACKEND | "" | Irodori-TTS backend to use (npu or cpu) |
 | `irodori_args` | `--irodori-args` | ARGS | "" | Custom arguments to pass to irodori-cpu serve |
 | `codec_decoder` | — | DECODER | fast-24k | Default Irodori codec decoder (fast-24k, w384-48k, w768-48k, original) |
-| `irodori_threads` | — | SIZE | 2 | CPU threads for irodori-cpu (low value recommended for background NPU mode) |
+| `irodori_threads` | — | SIZE | 0 | CPU threads for irodori-cpu (0 uses 2 with NPU or automatic selection on CPU) |
 
 #### `llamacpp` — Llama.cpp GPU
 

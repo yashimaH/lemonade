@@ -8,12 +8,15 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <future>
 #include <string>
 #include <thread>
 
 #include <httplib.h>
 #include <curl/curl.h>
 
+#include <lemon/backends/fastflowlm/fastflowlm_server.h>
+#include <lemon/backends/npu_lock.h>
 #include <lemon/streaming_proxy.h>
 #include <lemon/utils/http_client.h>
 #include <lemon/wrapped_server.h>
@@ -43,6 +46,33 @@ public:
         return forward_multipart_request(endpoint, fields);
     }
 };
+
+bool test_cancel_while_waiting_for_npu() {
+    using namespace std::chrono_literals;
+    lemon::backends::FastFlowLMServer server("error");
+    std::unique_lock<std::timed_mutex> busy(lemon::backends::npu_inference_mutex());
+    std::atomic<bool> cancelled{false};
+    std::promise<void> waiting;
+    auto result = std::async(std::launch::async, [&] {
+        bool first = true;
+        lemon::WrappedServer::RequestCancelScope scope({nullptr, [&] {
+            if (first) {
+                first = false;
+                waiting.set_value();
+                return false;
+            }
+            return cancelled.load();
+        }});
+        return server.chat_completion(lemon::json::object());
+    });
+    const bool checked = waiting.get_future().wait_for(2s) == std::future_status::ready;
+    cancelled = true;
+    const bool stopped = result.wait_for(2s) == std::future_status::ready;
+    busy.unlock();
+    const bool ok = result.get().contains("error") && checked && stopped;
+    std::printf("[%s] FLM cancellation while the NPU is still busy\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
 
 bool test_wrapped_server_non_streaming_cancel() {
     int failures = 0;
@@ -645,6 +675,7 @@ int main() {
     bool ok = true;
     std::printf("=== Running Request Cancellation Tests ===\n");
 
+    ok = test_cancel_while_waiting_for_npu() && ok;
     ok = test_wrapped_server_non_streaming_cancel() && ok;
     ok = test_wrapped_server_nested_scope_cancel() && ok;
     ok = test_wrapped_server_multipart_cancel() && ok;

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <ios>
@@ -187,6 +188,33 @@ inline bool has_gguf_magic(const std::string& path) {
 
 // ── Public API ────────────────────────────────────────────────────────
 
+inline bool read_gguf_key_count(std::istream& in, uint64_t& kv_count) {
+    char magic[4] = {};
+    uint32_t version = 0;
+    uint64_t tensor_count = 0;
+    return in.read(magic, sizeof(magic)) && std::memcmp(magic, "GGUF", 4) == 0 &&
+           read_gguf_le(in, version) && read_gguf_le(in, tensor_count) && read_gguf_le(in, kv_count);
+}
+
+// Directory scans only need the architecture and can usually stop before the tokenizer arrays.
+inline std::string read_gguf_architecture(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    uint64_t count = 0;
+    if (!read_gguf_key_count(in, count)) return {};
+    for (uint64_t i = 0; i < count; ++i) {
+        std::string key;
+        uint32_t type = 0;
+        if (!read_gguf_string(in, key) || !read_gguf_le(in, type)) return {};
+        if (key == "general.architecture" && type == 8) {
+            std::string arch;
+            if (read_gguf_string(in, arch)) return arch;
+            return {};
+        }
+        if (!skip_gguf_value(in, type)) return {};
+    }
+    return {};
+}
+
 /// Read GGUF metadata from a file in a single pass over the KV header.
 ///
 /// Returns true on success (out is populated).  Returns false if the file
@@ -198,18 +226,8 @@ inline bool parse_gguf_metadata(GgufMetadata& out, const std::string& path,
     std::ifstream in(lemon::utils::path_from_utf8(path), std::ios::binary);
     if (!in) return false;
 
-    char magic[4] = {};
-    in.read(magic, sizeof(magic));
-    if (!in || std::memcmp(magic, "GGUF", 4) != 0) return false;
-
-    uint32_t version = 0;
-    uint64_t tensor_count = 0;
     uint64_t kv_count = 0;
-    if (!read_gguf_le(in, version) || !read_gguf_le(in, tensor_count) || !read_gguf_le(in, kv_count)) {
-        return false;
-    }
-    (void)version;
-    (void)tensor_count;
+    if (!read_gguf_key_count(in, kv_count)) return false;
 
     int64_t pending_context_length = 0;
 

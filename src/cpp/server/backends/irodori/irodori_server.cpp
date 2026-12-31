@@ -1,19 +1,20 @@
 #include "lemon/backends/irodori/irodori_server.h"
-#include "lemon/backends/irodori/irodori.h"
+
+#include "lemon/backend_manager.h"
 #include "lemon/backends/backend_ops.h"
 #include "lemon/backends/backend_registry.h"
 #include "lemon/backends/backend_utils.h"
 #include "lemon/backends/hf_cache_util.h"
+#include "lemon/backends/irodori/irodori.h"
 #include "lemon/backends/npu_lock.h"
-#include "lemon/backend_manager.h"
 #include "lemon/error_types.h"
+#include "lemon/gguf_reader.h"
 #include "lemon/model_manager.h"
 #include "lemon/runtime_config.h"
 #include "lemon/system_info.h"
+#include "lemon/utils/aixlog.hpp"
 #include "lemon/utils/custom_args.h"
 #include "lemon/utils/path_utils.h"
-
-#include <lemon/utils/aixlog.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -67,18 +68,26 @@ std::string find_installed_irodori_binary(const BackendSpec& spec, const std::st
     return "";
 }
 
-}  // namespace
-
-InstallParams IrodoriServer::get_install_params(const std::string& backend, const std::string& version) {
-    InstallParams params;
-    params.repo = "nyosegawa/irodori-cpu";
-#ifdef _WIN32
-    params.filename = "irodori-cpu-" + version + "-windows-" + backend + "-x64.zip";
-#else
-    params.filename = "irodori-cpu-" + version + "-linux-" + backend + "-x64.tar.gz";
-#endif
-    return params;
+std::string install_instructions(const std::string& backend) {
+    const auto& desc = irodori::descriptor;
+    return "Place " + std::string(desc.binary) +
+        (backend == "npu" ? " and audio_gemm.xclbin" : "") + " in " +
+        BackendUtils::get_install_directory(desc.recipe, backend) +
+        " or configure irodori." + backend + "_bin.";
 }
+
+std::string selected_backend(const RecipeOptions& options) {
+    const std::string backend = options.get_option("irodori_backend");
+    if (!backend.empty() && backend != "auto") return backend;
+    const auto supported = SystemInfo::get_supported_backends("irodori");
+    if (supported.backends.empty()) {
+        throw UnsupportedOperationException(
+            "Irodori-TTS", "this system: no supported NPU or CPU backend detected");
+    }
+    return supported.backends.front();
+}
+
+}  // namespace
 
 IrodoriServer::IrodoriServer(const std::string& log_level,
                              ModelManager* model_manager,
@@ -86,19 +95,11 @@ IrodoriServer::IrodoriServer(const std::string& log_level,
     : WrappedServer("irodori-server", log_level, model_manager, backend_manager) {}
 
 DeviceType IrodoriServer::effective_device(const RecipeOptions& options) const {
-    const std::string backend = options.get_option("irodori_backend");
-    if (backend == "cpu") {
-        return DEVICE_CPU;
-    }
-    return DEVICE_NPU;
+    return selected_backend(options) == "cpu" ? DEVICE_CPU : DEVICE_NPU;
 }
 
 SlotPolicy IrodoriServer::effective_slot_policy(const RecipeOptions& options) const {
-    const std::string backend = options.get_option("irodori_backend");
-    if (backend == "cpu") {
-        return SlotPolicy::Standard;
-    }
-    return SlotPolicy::CoexistByType;
+    return effective_device(options) == DEVICE_CPU ? SlotPolicy::Standard : SlotPolicy::CoexistByType;
 }
 
 std::string IrodoriServer::resolve_binary_path(const std::string& backend) {
@@ -107,12 +108,7 @@ std::string IrodoriServer::resolve_binary_path(const std::string& backend) {
     if (!found.empty()) {
         return found;
     }
-    throw std::runtime_error(
-        "irodori-cpu binary not found for backend '" + backend +
-        "'. Place irodori-cpu.exe (and audio_gemm.xclbin for npu) in " +
-        BackendUtils::get_install_directory(spec->recipe, backend) +
-        " or configure irodori." + backend + "_bin / LEMONADE_IRODORI_" +
-        (backend == "npu" ? "NPU" : "CPU") + "_BIN.");
+    throw ConfigurationException(install_instructions(backend));
 }
 
 void IrodoriServer::load(const std::string& model_name,
@@ -121,15 +117,7 @@ void IrodoriServer::load(const std::string& model_name,
                          bool /*do_not_upgrade*/) {
     LOG(INFO, "IrodoriServer") << "Loading model: " << model_name << std::endl;
 
-    std::string backend = options.get_option("irodori_backend");
-    if (backend.empty() || backend == "auto") {
-        auto supported = SystemInfo::get_supported_backends("irodori");
-        if (supported.backends.empty()) {
-            throw UnsupportedOperationException(
-                "Irodori-TTS", "this system: no supported NPU or CPU backend detected");
-        }
-        backend = supported.backends[0];
-    }
+    const auto backend = selected_backend(options);
     RuntimeConfig::validate_backend_choice("irodori", backend);
 
     const std::string model_path = model_info.resolved_path();
@@ -150,6 +138,7 @@ void IrodoriServer::load(const std::string& model_name,
     if (!fast_decoder_path.empty() && fs::exists(utils::path_from_utf8(fast_decoder_path))) {
         env_vars.push_back({"IRODORI_FAST_DECODER", fast_decoder_path});
     } else {
+        fast_decoder_path.clear();
         fs::path sibling_fast = utils::path_from_utf8(model_path).parent_path() / "fast-24k.gguf";
         std::error_code ec;
         if (fs::is_regular_file(sibling_fast, ec)) {
@@ -171,7 +160,9 @@ void IrodoriServer::load(const std::string& model_name,
         args.push_back("--cpu");
     }
 
-    const int threads = options.int_option("irodori_threads").value_or(backend == "npu" ? 2 : 0);
+    int threads = options.int_option("irodori_threads").value_or(0);
+    if (threads < 0) throw std::invalid_argument("irodori_threads must be non-negative");
+    if (threads == 0 && backend == "npu") threads = 2;
     if (threads > 0) {
         args.push_back("--threads");
         args.push_back(std::to_string(threads));
@@ -190,6 +181,8 @@ void IrodoriServer::load(const std::string& model_name,
 
     const std::string custom_args_str = options.get_option("irodori_args");
     if (!custom_args_str.empty()) {
+        const auto error = utils::validate_custom_args(custom_args_str, irodori::reserved_custom_arg_flags());
+        if (!error.empty()) throw std::invalid_argument("Invalid irodori_args: " + error);
         auto custom_args = utils::parse_custom_args(custom_args_str);
         args.insert(args.end(), custom_args.begin(), custom_args.end());
     }
@@ -203,7 +196,7 @@ void IrodoriServer::load(const std::string& model_name,
     command.env = std::move(env_vars);
     command.port = port_;
     command.ready_endpoint = "/health";
-    start_server(std::make_unique<NativeProcess>(ProcessOutput{is_debug(), false}), command);
+    start_server(std::make_unique<NativeProcess>(ProcessOutput{log_level_ == "info" || is_debug(), false}), command);
 }
 
 json IrodoriServer::chat_completion(const json& /*request*/) {
@@ -271,15 +264,24 @@ void IrodoriServer::audio_speech(const json& request, httplib::DataSink& sink) {
     // Forward supported Irodori synthesis options only (irodori-cpu rejects unknown keys).
     for (const char* key : {"speed", "instructions", "voice_caption", "seed", "codec_decoder",
                             "language", "duration_scale", "seconds", "keep_tail",
-                            "sample_rate", "original_text", "original_audio"}) {
+                            "sample_rate", "original_text", "original_audio", "steps",
+                            "tail_window_size", "tail_std_threshold", "tail_mean_threshold",
+                            "cfg_scale_text", "cfg_scale_speaker", "cfg_guidance_mode",
+                            "cfg_min_t", "cfg_max_t", "truncation_factor", "rescale_k",
+                            "rescale_sigma", "speaker_uncond_mode", "sway_coeff",
+                            "speaker_kv_scale", "speaker_kv_min_t", "speaker_kv_max_layers",
+                            "cfg_scale_instructions", "cfg_min_t_instructions",
+                            "cfg_scale_voice_caption", "cfg_min_t_voice_caption",
+                            "cfg_scale_tag", "cfg_min_t_tag"}) {
         if (request.contains(key) && !request[key].is_null()) {
             tts_request[key] = request[key];
         }
     }
 
-    std::unique_lock<std::mutex> npu_guard;
-    if (active_backend_ == "npu") {
-        npu_guard = std::unique_lock<std::mutex>(npu_inference_mutex());
+    std::unique_lock<std::timed_mutex> npu_guard(npu_inference_mutex(), std::defer_lock);
+    if (active_backend_ == "npu" && !npu_guard.try_lock()) {
+        tts_request["npu"] = false;
+        LOG(INFO, "IrodoriServer") << "NPU busy, synthesizing this request on CPU" << std::endl;
     }
     forward_streaming_request("/v1/audio/speech", tts_request.dump(), sink, false);
 }
@@ -320,8 +322,8 @@ public:
         for (const auto& entry :
              fs::recursive_directory_iterator(dir, hf_cache::dir_options())) {
             if (entry.is_regular_file() && entry.path().extension() == ".gguf") {
-                std::string name = entry.path().filename().string();
-                if (name != "fast-24k.gguf") {
+                if (entry.path().filename() != "fast-24k.gguf" &&
+                    read_gguf_architecture(entry.path()) != "irodori-lfm") {
                     ggufs.push_back(utils::path_to_utf8(entry.path()));
                 }
             }
@@ -343,12 +345,29 @@ public:
             return {true, ""};
         }
         std::string found = find_installed_irodori_binary(*spec(), backend);
-        return {!found.empty(), ""};
+        return {!found.empty(), found.empty() ? install_instructions(backend) : ""};
+    }
+
+    std::optional<UnavailableState> classify_unavailable(
+        const std::string& backend, const std::string&, const std::string&) const override {
+        return UnavailableState{"action_required", "Irodori requires a local build.",
+                                install_instructions(backend)};
     }
 };
 }  // namespace
 
-const BackendSpec* spec() { return make_spec<IrodoriServer>(descriptor); }
+const BackendSpec* spec() {
+    static const BackendSpec local = [] {
+        BackendSpec value(descriptor.recipe, descriptor.binary);
+        value.custom_install_fn = [](const std::string& backend, bool, DownloadProgressCallback) {
+            if (find_installed_irodori_binary(*spec(), backend).empty()) {
+                throw ConfigurationException(install_instructions(backend));
+            }
+        };
+        return value;
+    }();
+    return &local;
+}
 const BackendOps* ops() { return single_ops<IrodoriOps>(); }
 
 }  // namespace irodori

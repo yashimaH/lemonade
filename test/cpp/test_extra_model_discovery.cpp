@@ -2,6 +2,7 @@
 #include "support/test_state_isolation.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -24,7 +25,6 @@ static fs::path make_temp_dir() {
     return lemon::test::make_scratch_dir("extra-models");
 }
 
-// Discovery never reads GGUF content, so an empty file is a valid fixture.
 static void touch(const fs::path& path) {
     fs::create_directories(path.parent_path());
     std::ofstream(path).close();
@@ -84,6 +84,42 @@ static std::map<std::string, std::string> discovery_signature(
         signature.emplace(id, std::move(value));
     }
     return signature;
+}
+
+static void test_irodori_detection() {
+    const auto dir = make_temp_dir();
+    const auto write_gguf = [](const fs::path& path, const std::string& arch) {
+        fs::create_directories(path.parent_path());
+        std::ofstream out(path, std::ios::binary);
+        auto write = [&](auto value) { out.write(reinterpret_cast<const char*>(&value), sizeof(value)); };
+        auto text = [&](const std::string& s) { write(uint64_t(s.size())); out << s; };
+        out << "GGUF";
+        write(uint32_t{3});
+        write(uint64_t{0});
+        write(uint64_t{2});
+        text("general.name");
+        write(uint32_t{8});
+        text("fixture");
+        text("general.architecture");
+        write(uint32_t{8});
+        text(arch);
+    };
+    const auto speech = dir / "mixed" / "voice.gguf";
+    write_gguf(speech, "irodori-tts");
+    write_gguf(dir / "mixed" / "renamed.gguf", "irodori-lfm");
+    write_gguf(dir / "mixed" / "chat.gguf", "llama");
+    write_gguf(dir / "fast-24k.gguf", "irodori-lfm");
+    write_gguf(dir / "another.gguf", "irodori-tts");
+    auto scan = ScanCatalog::for_dir(dir.string());
+    const auto models = scan.enumerate({});
+    check("only speech and chat models are listed", models.size() == 3);
+    check_type(models, "root Irodori is speech", "extra.another", ModelType::TTS, "tts");
+    const auto* info = find_model(models, "extra.voice");
+    check("nested speech is separate from chat", info && info->recipe == "irodori" &&
+          info->resolved_path() == speech.string() && info->type == ModelType::TTS);
+    const auto filtered = scan.enumerate({speech});
+    check("registered speech is not rediscovered", filtered.size() == 2 && !filtered.count("extra.voice"));
+    fs::remove_all(dir);
 }
 
 static void test_root_files() {
@@ -491,6 +527,7 @@ static void test_loom_bundle_payload_is_not_a_model() {
 }
 
 int main() {
+    test_irodori_detection();
     test_root_files();
     test_split_variant_folder();
     test_folder_model();

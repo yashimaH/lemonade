@@ -823,7 +823,7 @@ WrappedServer* Router::find_npu_server_by_recipe(const std::string& recipe) cons
 WrappedServer* Router::find_coexisting_server_by_type(ModelType type) const {
     for (const auto& server : loaded_servers_) {
         if (server->is_backend_alive() &&
-            slot_policy_for_recipe(server->get_recipe_options().get_recipe()) ==
+            server->effective_slot_policy(server->get_recipe_options()) ==
                 SlotPolicy::CoexistByType &&
             server->get_model_type() == type) {
             return server.get();
@@ -1139,19 +1139,21 @@ void Router::load_model(const std::string& model_name,
 
         // Determine model type and device
         ModelType model_type = model_info.type;
-        DeviceType device_type = model_info.device;
+        auto new_server = create_backend_server(model_info);
+        const auto load_policy = new_server->effective_slot_policy(effective_options);
+        const auto device_type = new_server->get_descriptor()
+            ? new_server->effective_device(effective_options) : model_info.device;
 
         // A host-exclusive backend shares the machine with no other local model:
         // loading it evicts them all, and loading any other local model evicts it.
         // Cloud models hold no local memory and stay.
-        if (!is_unmetered_recipe(model_info.recipe)) {
-            const bool exclusive_load =
-                slot_policy_for_recipe(model_info.recipe) == SlotPolicy::ExclusiveHost;
+        if (load_policy != SlotPolicy::Unmetered) {
+            const bool exclusive_load = load_policy == SlotPolicy::ExclusiveHost;
             std::vector<std::pair<WrappedServer*, std::string>> displaced;
             for (const auto& server : loaded_servers_) {
                 if (!server->is_backend_alive()) continue;
                 const std::string recipe = server->get_recipe_options().get_recipe();
-                const SlotPolicy policy = slot_policy_for_recipe(recipe);
+                const SlotPolicy policy = server->effective_slot_policy(server->get_recipe_options());
                 if (policy == SlotPolicy::Unmetered) continue;
                 if (!exclusive_load && policy != SlotPolicy::ExclusiveHost) continue;
                 const std::string reason =
@@ -1173,10 +1175,10 @@ void Router::load_model(const std::string& model_name,
         // NPU EXCLUSIVITY CHECK — driven by the backend's slot policy (descriptor).
         //   ExclusiveNpu (ryzenai-llm, whisper-on-npu): lock the entire NPU,
         //                evicting ALL NPU servers first.
-        //   CoexistByType (flm): coexist with other FLM types (max 1 per type),
+        //   CoexistByType (flm, irodori:npu): share the NPU across model types,
         //                but evict exclusive-NPU peers.
         // Standard/Unmetered backends share no device exclusivity.
-        switch (slot_policy_for_recipe(model_info.recipe)) {
+        switch (load_policy) {
             case SlotPolicy::ExclusiveNpu: {
                 // Hardware exclusivity is stronger than count-based pools. Never
                 // alternate a router helper and its candidate across the same NPU:
@@ -1201,13 +1203,11 @@ void Router::load_model(const std::string& model_name,
                 break;
             }
             case SlotPolicy::CoexistByType: {
-                // 1. Evict every NPU holder that is not itself a coexisting (FLM)
-                //    backend — i.e. exclusive-NPU peers like ryzenai-llm and
-                //    whisper-on-npu. Collect first; evict_server mutates loaded_servers_.
+                // Collect first because evict_server mutates loaded_servers_.
                 std::vector<WrappedServer*> exclusive_peers;
                 for (const auto& server : loaded_servers_) {
                     if (server->is_backend_alive() && (server->get_device_type() & DEVICE_NPU) &&
-                        slot_policy_for_recipe(server->get_recipe_options().get_recipe()) !=
+                        server->effective_slot_policy(server->get_recipe_options()) !=
                             SlotPolicy::CoexistByType) {
                         if (should_reject_residency_displacement(
                                 requested_residency_class,
@@ -1215,32 +1215,31 @@ void Router::load_model(const std::string& model_name,
                             throw RouterResidencyConflictException(
                                 canonical_model_name,
                                 server->get_model_name(),
-                                "FLM cannot coexist with the resident exclusive-NPU backend");
+                                model_info.recipe + " cannot coexist with the resident exclusive-NPU backend");
                         }
                         exclusive_peers.push_back(server.get());
                     }
                 }
                 for (auto* peer : exclusive_peers) {
-                    LOG(INFO, "Router") << "FLM cannot coexist with "
+                    LOG(INFO, "Router") << model_info.recipe << " cannot coexist with "
                               << peer->get_recipe_options().get_recipe()
                               << ", evicting: " << peer->get_model_name() << std::endl;
                     evict_server(peer);
                 }
-                // 2. Evict FLM of the SAME model type (max 1 per type: 1 LLM, 1 transcription, 1 embed)
-                WrappedServer* same_type_flm = find_coexisting_server_by_type(model_type);
-                if (same_type_flm) {
+                WrappedServer* same_type_peer = find_coexisting_server_by_type(model_type);
+                if (same_type_peer) {
                     if (should_reject_residency_displacement(
                             requested_residency_class,
-                            same_type_flm->get_residency_class())) {
+                            same_type_peer->get_residency_class())) {
                         throw RouterResidencyConflictException(
                             canonical_model_name,
-                            same_type_flm->get_model_name(),
-                            "FLM supports only one resident model per ModelType");
+                            same_type_peer->get_model_name(),
+                            "Only one NPU model per type can share the device");
                     }
-                    LOG(INFO, "Router") << "FLM " << model_type_to_string(model_type)
-                              << " slot occupied by: " << same_type_flm->get_model_name()
+                    LOG(INFO, "Router") << model_info.recipe << " " << model_type_to_string(model_type)
+                              << " slot occupied by: " << same_type_peer->get_model_name()
                               << ", evicting..." << std::endl;
-                    evict_server(same_type_flm);
+                    evict_server(same_type_peer);
                 }
                 break;
             }
@@ -1253,7 +1252,7 @@ void Router::load_model(const std::string& model_name,
         // Count-based LRU is scoped to (ModelType, ResidencyClass). A local
         // routing helper therefore does not consume or evict a normal candidate
         // slot of the same ModelType. Cloud remains unmetered and outside both pools.
-        const bool is_unmetered_load = is_unmetered_recipe(model_info.recipe);
+        const bool is_unmetered_load = load_policy == SlotPolicy::Unmetered;
         if (!is_unmetered_load) {
             ensure_residency_capacity(model_type, requested_residency_class,
                                       canonical_model_name);
@@ -1281,9 +1280,9 @@ void Router::load_model(const std::string& model_name,
         // systems), so gate on known-low memory to avoid rejecting large models
         // on high-memory machines where the driver overhead would fit fine.
         if (auto_ctx == AUTO_CTX_FALLBACK
-            && (model_info.device & DEVICE_NPU)
+            && (device_type & DEVICE_NPU)
             && model_info.size > 10.0
-            && get_available_memory_gb(model_info.device) > 0) {
+            && get_available_memory_gb(device_type) > 0) {
             throw std::runtime_error(
                 "Not enough memory to load " + canonical_model_name
                 + " (" + std::to_string(static_cast<int>(model_info.size))
@@ -1292,9 +1291,6 @@ void Router::load_model(const std::string& model_name,
         }
 
         LOG(DEBUG, "Router") << "Effective settings: " << effective_options.to_log_string() << std::endl;
-
-        // Create new backend server
-        std::unique_ptr<WrappedServer> new_server = create_backend_server(model_info);
 
         // Set model metadata
         new_server->set_model_metadata(canonical_model_name, model_info.checkpoint(), model_type, device_type, effective_options);

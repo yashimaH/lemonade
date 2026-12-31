@@ -8,16 +8,21 @@
 #include "lemon/backends/backend_registry.h"
 #include "lemon/backends/backend_utils.h"
 #include "lemon/backends/fastflowlm/fastflowlm_server.h"
+#include "lemon/backends/irodori/irodori.h"
+#include "lemon/backends/irodori/irodori_server.h"
+#include "lemon/backends/npu_lock.h"
 #include "lemon/model_manager.h"
 #include "lemon/runtime_config.h"
 #include "lemon/recipe_options.h"
 #include "lemon/utils/custom_args.h"
 #include "lemon/utils/path_utils.h"
+#include "support/test_state_isolation.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <set>
 #include <string>
 #include "lemon/backends/vllm/vllm_server.h"
@@ -586,8 +591,88 @@ int run() {
 
 }  // namespace llamacpp_parallel_pin
 
+namespace irodori_contract {
+
+using namespace lemon;
+namespace fs = std::filesystem;
+
+class Capture : public backends::IrodoriServer {
+public:
+    Capture() : IrodoriServer("error", nullptr, nullptr) { active_backend_ = "npu"; }
+
+    void forward_streaming_request(const std::string&, const std::string& body, httplib::DataSink&,
+                                   bool, long, TelemetryCallback) override {
+        forwarded = json::parse(body);
+    }
+    json forwarded;
+};
+
+int run() {
+    int failures = 0;
+    auto check = [&](const char* what, bool ok) {
+        std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", what);
+        if (!ok) ++failures;
+    };
+
+    const auto* ops = backends::ops_for("irodori");
+    const auto dir = test::make_scratch_dir("irodori");
+    std::ofstream(dir / "fast-24k.gguf").close();
+    check("decoder alone cannot be imported as speech model",
+          ops->find_imported_checkpoint(utils::path_to_utf8(dir)).empty());
+    const auto main = dir / "speech.gguf";
+    std::ofstream(main).close();
+    backends::CheckpointResolveContext ctx;
+    ctx.checkpoint = utils::path_to_utf8(main);
+    check("absolute Irodori checkpoint resolves directly",
+          ops->resolve_checkpoint_path(ModelInfo{}, ctx) == ctx.checkpoint);
+    check("Irodori import selects the main GGUF",
+          ops->find_imported_checkpoint(utils::path_to_utf8(dir)) == ctx.checkpoint);
+    fs::remove_all(dir);
+    const auto status = ops->classify_unavailable("npu", "", "");
+    check("missing Irodori requires manual installation",
+          status && status->state == "action_required" && !status->action.empty() &&
+          !backends::irodori::spec()->install_params_fn);
+
+    const auto& flags = backends::irodori::reserved_custom_arg_flags();
+    check("managed Irodori flags are rejected",
+          !utils::validate_custom_args("--port=1234", flags).empty() &&
+          !utils::validate_custom_args("--cpu", flags).empty() &&
+          !utils::validate_custom_args("--codec_decoder original", flags).empty() &&
+          utils::validate_custom_args("--precision int8,attention=bf16", flags).empty());
+
+    Capture server;
+    const RecipeOptions cpu("irodori", {{"irodori_backend", "cpu"}});
+    const RecipeOptions npu("irodori", {{"irodori_backend", "npu"}});
+    check("CPU Irodori leaves the NPU slot free",
+          server.effective_device(cpu) == DEVICE_CPU && server.effective_slot_policy(cpu) == SlotPolicy::Standard);
+    check("NPU Irodori shares by model type",
+          server.effective_device(npu) == DEVICE_NPU && server.effective_slot_policy(npu) == SlotPolicy::CoexistByType);
+
+    const json request = {{"input", "test"}, {"voice", "alloy"}, {"model", "local"},
+                          {"stream", true}, {"npu", true}, {"cfg_scale_text", 1.5},
+                          {"speaker_kv_scale", 2}, {"sample_rate", 24000}};
+    httplib::DataSink sink;
+    std::unique_lock<std::timed_mutex> busy(backends::npu_inference_mutex());
+    auto speech = std::async(std::launch::async, [&] { server.audio_speech(request, sink); });
+    const bool ready = speech.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    busy.unlock();
+    speech.get();
+    check("speech uses CPU without waiting for a busy NPU", ready && !server.forwarded.value("npu", true));
+    check("speech forwards guidance and drops router-only fields",
+          server.forwarded.at("cfg_scale_text") == 1.5 && server.forwarded.at("speaker_kv_scale") == 2 &&
+          server.forwarded.at("sample_rate") == 24000 && server.forwarded.at("voice") == "none" &&
+          !server.forwarded.contains("model") && !server.forwarded.contains("stream"));
+    server.audio_speech(request, sink);
+    check("speech resumes normal NPU use after contention", !server.forwarded.contains("npu"));
+    return failures != 0;
+}
+
+}  // namespace irodori_contract
+
 int main() {
     int failures = 0;
+    std::printf("\n=== Irodori speech ===\n");
+    failures |= irodori_contract::run();
     std::printf("\n=== companion checkpoints ===\n");
     failures |= companion_checkpoints::run();
     std::printf("\n=== download policy ===\n");

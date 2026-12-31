@@ -13,8 +13,6 @@ namespace backends {
 
 class IrodoriServer : public WrappedServer, public ITextToSpeechServer {
 public:
-    static InstallParams get_install_params(const std::string& backend, const std::string& version);
-
     explicit IrodoriServer(const std::string& log_level,
                            ModelManager* model_manager,
                            BackendManager* backend_manager);

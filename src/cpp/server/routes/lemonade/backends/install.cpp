@@ -7,6 +7,7 @@
 #include "local_backend.h"
 #include "lemon/backend_manager.h"
 #include "lemon/backends/backend_source.h"
+#include "lemon/backends/backend_utils.h"
 #include "lemon/cloud_provider_registry.h"
 #include "lemon/model_manager.h"
 #include "lemon/server/api_route.h"
@@ -249,6 +250,20 @@ public:
                     };
                     res.set_content(error.dump(), "application/json");
                     return;
+                }
+
+                if (state == "action_required" && !action.empty()) {
+                    const auto* spec = backends::try_get_spec_for_recipe(recipe);
+                    if (spec && !spec->install_params_fn &&
+                        !backends::BackendUtils::get_container_policy(recipe, backend)) {
+                        res.status = kUnsupportedBackend.status;
+                        const json error = {
+                            {"error", message + " " + action}, {"state", state}, {"action", action},
+                            {"recipe", recipe}, {"backend", backend}
+                        };
+                        res.set_content(error.dump(), "application/json");
+                        return;
+                    }
                 }
 
                 if (action.find(".html") != std::string::npos) {

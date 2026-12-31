@@ -207,6 +207,7 @@ std::map<std::string, ModelInfo> ScanCatalog::enumerate(
     // Track which directories we've processed (for multimodal/multi-shard detection)
     std::map<fs::path, std::vector<fs::path>> dirs_with_gguf;  // directory -> list of gguf files
     std::map<fs::path, std::vector<fs::path>> category_files;
+    std::vector<fs::path> irodori_files;
     std::vector<fs::path> standalone_files;  // GGUF files not in subdirectories
 
     // A Loom bundle ships its weights as payload: a GGUF beside the bundle's card
@@ -236,7 +237,7 @@ std::map<std::string, ModelInfo> ScanCatalog::enumerate(
             std::error_code entry_ec;
             if (!entry.is_regular_file(entry_ec)) continue;
 
-            std::string filename = entry.path().filename().string();
+            std::string filename = path_to_utf8(entry.path().filename());
 
             if (!gguf_reader_detail::ends_with_ignore_case(filename, ".gguf") ||
                 is_draft_gguf_filename(filename)) continue;
@@ -255,6 +256,13 @@ std::map<std::string, ModelInfo> ScanCatalog::enumerate(
             }
             if (registered) continue;
             if (inside_bundle(entry.path())) continue;
+
+            const auto arch = read_gguf_architecture(entry.path());
+            if (arch == "irodori-lfm") continue;
+            if (arch == "irodori-tts") {
+                irodori_files.push_back(entry.path());
+                continue;
+            }
 
             fs::path parent_dir = entry.path().parent_path();
             const std::string deployment_label =
@@ -392,6 +400,23 @@ std::map<std::string, ModelInfo> ScanCatalog::enumerate(
                   });
         scan_directory(dir_path, gguf_files, discovered, search_path,
                                            claimed_names);
+    }
+
+    std::sort(irodori_files.begin(), irodori_files.end());
+    for (const auto& file : irodori_files) {
+        ModelInfo info = init_info("");
+        info.recipe = "irodori";
+        if (const auto* desc = backends::descriptor_for(info.recipe)) info.device = desc->default_device;
+        info.labels.push_back("tts");
+        info.type = ModelType::TTS;
+        info.gguf.architecture = "irodori-tts";
+        info.checkpoints["main"] = info.resolved_paths["main"] = path_to_utf8(file);
+        std::error_code ec;
+        const auto bytes = fs::file_size(file, ec);
+        if (!ec) info.size = static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
+        add_extra_model(discovered, claimed_names, path_to_utf8(file.stem()),
+                        path_to_utf8(file.parent_path().filename()), std::move(info),
+                        &reserved_extra_model_ids());
     }
 
     LOG(INFO, "ModelManager") << "Discovered " << discovered.size() << " models from extra directory" << std::endl;
