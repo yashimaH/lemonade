@@ -24,6 +24,7 @@
 #include <fstream>
 #include <future>
 #include <set>
+#include <shared_mutex>
 #include <string>
 #include "lemon/backends/vllm/vllm_server.h"
 #include "lemon/backends/whispercpp/whispercpp_server.h"
@@ -653,7 +654,7 @@ int run() {
                           {"stream", true}, {"npu", true}, {"cfg_scale_text", 1.5},
                           {"speaker_kv_scale", 2}, {"sample_rate", 24000}};
     httplib::DataSink sink;
-    std::unique_lock<std::timed_mutex> busy(backends::npu_inference_mutex());
+    std::shared_lock<std::shared_timed_mutex> busy(backends::npu_inference_mutex());
     auto speech = std::async(std::launch::async, [&] { server.audio_speech(request, sink); });
     const bool ready = speech.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
     busy.unlock();

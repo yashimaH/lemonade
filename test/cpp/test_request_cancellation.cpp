@@ -50,7 +50,7 @@ public:
 bool test_cancel_while_waiting_for_npu() {
     using namespace std::chrono_literals;
     lemon::backends::FastFlowLMServer server("error");
-    std::unique_lock<std::timed_mutex> busy(lemon::backends::npu_inference_mutex());
+    std::unique_lock<std::shared_timed_mutex> busy(lemon::backends::npu_inference_mutex());
     std::atomic<bool> cancelled{false};
     std::promise<void> waiting;
     auto result = std::async(std::launch::async, [&] {

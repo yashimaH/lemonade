@@ -283,10 +283,13 @@ void IrodoriServer::audio_speech(const json& request, httplib::DataSink& sink) {
         }
     }
 
-    std::unique_lock<std::timed_mutex> npu_guard(npu_inference_mutex(), std::defer_lock);
-    if (active_backend_ == "npu" && !npu_guard.try_lock()) {
-        tts_request["npu"] = false;
-        LOG(INFO, "IrodoriServer") << "NPU busy, synthesizing this request on CPU" << std::endl;
+    std::unique_lock<std::shared_timed_mutex> npu_guard;
+    if (active_backend_ == "npu") {
+        npu_guard = try_exclusive_npu();
+        if (!npu_guard) {
+            tts_request["npu"] = false;
+            LOG(INFO, "IrodoriServer") << "NPU busy, synthesizing this request on CPU" << std::endl;
+        }
     }
     forward_streaming_request("/v1/audio/speech", tts_request.dump(), sink, false);
 }

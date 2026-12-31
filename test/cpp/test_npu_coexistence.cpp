@@ -21,6 +21,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -248,10 +249,11 @@ std::vector<FlmPath> flm_paths() {
     };
 }
 
-// Probes from its own thread: try_lock on a mutex the caller owns is undefined.
+// Free for exclusive use. Probes from its own thread: try_lock on a mutex the
+// caller owns is undefined.
 bool npu_is_free() {
     return std::async(std::launch::async, [] {
-        std::unique_lock<std::timed_mutex> probe(npu_inference_mutex(), std::defer_lock);
+        std::unique_lock<std::shared_timed_mutex> probe(npu_inference_mutex(), std::defer_lock);
         return probe.try_lock_for(200ms);
     }).get();
 }
@@ -305,7 +307,7 @@ void test_flm_paths_stop_waiting_on_disconnect() {
     for (const auto& path : flm_paths()) {
         LiveFlm server(backend.port(), path.type);
         requests = 0;
-        std::unique_lock<std::timed_mutex> busy(npu_inference_mutex());
+        std::unique_lock<std::shared_timed_mutex> busy(npu_inference_mutex());
         std::atomic<bool> disconnected{false};
         auto call = std::async(std::launch::async, [&] {
             WrappedServer::RequestCancelScope scope({&disconnected, nullptr});
@@ -319,6 +321,45 @@ void test_flm_paths_stop_waiting_on_disconnect() {
         check("FLM " + path.name + " stops waiting for the NPU on disconnect",
               waited && stopped && requests == 0);
     }
+}
+
+void test_flm_requests_share_the_npu() {
+    std::atomic<int> active{0};
+    std::atomic<int> speech_on_npu{0};
+    std::atomic<bool> finish{false};
+    FakeBackend flm_backend([&](const httplib::Request&, httplib::Response& res) {
+        ++active;
+        for (int i = 0; i < 500 && !finish; ++i) std::this_thread::sleep_for(10ms);
+        res.set_content("{}", "application/json");
+    });
+    FakeBackend speech_backend([&](const httplib::Request& req, httplib::Response& res) {
+        if (json::parse(req.body).value("npu", true)) ++speech_on_npu;
+        res.set_content("audio", "audio/mpeg");
+    });
+    const auto active_reaches = [&](int count) {
+        for (int i = 0; i < 200 && active < count; ++i) std::this_thread::sleep_for(10ms);
+        return active == count;
+    };
+    LiveIrodori speech(speech_backend.port());
+    const auto speak = [&] {
+        DiscardSink sink;
+        speech.audio_speech({{"input", "test"}, {"response_format", "mp3"}}, sink);
+    };
+
+    std::vector<std::unique_ptr<LiveFlm>> servers;
+    std::vector<std::future<void>> calls;
+    for (const auto& path : flm_paths()) {
+        servers.push_back(std::make_unique<LiveFlm>(flm_backend.port(), path.type));
+        calls.push_back(std::async(std::launch::async,
+                                   [call = path.call, server = servers.back().get()] { call(*server); }));
+    }
+    check("all FLM request kinds run at the same time", active_reaches(static_cast<int>(calls.size())));
+    speak();
+    check("speech stays off the NPU while FLM requests share it", speech_on_npu == 0);
+    finish = true;
+    for (auto& call : calls) call.get();
+    speak();
+    check("speech uses the NPU once every FLM request ends", speech_on_npu == 1);
 }
 
 void test_flm_waits_for_speech(bool disconnect) {
@@ -363,6 +404,7 @@ int main() {
     test_flm_paths_hold_the_npu();
     test_dead_backend_releases_the_npu();
     test_flm_paths_stop_waiting_on_disconnect();
+    test_flm_requests_share_the_npu();
     test_flm_waits_for_speech(false);
     test_flm_waits_for_speech(true);
     std::printf("%s\n", failures == 0 ? "All tests passed" : "Some tests FAILED");
