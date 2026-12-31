@@ -478,6 +478,8 @@ void RealtimeSessionManager::transcribe_wav(
         // Call router for transcription
         LOG(DEBUG, "RealtimeSession") << "Calling Whisper " << tag << " transcription ("
                   << wav_data.size() << " bytes)..." << std::endl;
+        WrappedServer::RequestCancelScope cancel_scope(utils::RequestCancelToken{
+            nullptr, [&session] { return !session->session_active.load(); }});
         json response = router_->audio_transcriptions(request);
 
         // Drop stale result (including stale errors) instead of publishing it.

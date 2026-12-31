@@ -376,7 +376,12 @@ def render_npu_exclusivity(recipes: dict) -> str:
             for row in info.get("support", [])
         )
     ]
-    return f"- **NPU Exclusivity:** {_oxford(npu)} are mutually exclusive on the NPU."
+    shared = [r for r in npu if recipes[r].get("slot_policy") == "coexist_by_type"]
+    exclusive = [r for r in npu if r not in shared]
+    return (
+        f"- **NPU Exclusivity:** {_oxford(exclusive)} each need the NPU to themselves. "
+        f"{_oxford(shared)} can share it with each other, one model per model type."
+    )
 
 
 def render_overview(recipes: dict) -> str:

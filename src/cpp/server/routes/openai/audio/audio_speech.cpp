@@ -147,6 +147,7 @@ protected:
                 },
                 format.mime_type);
         } else {
+            auto cancel = cancel_on_disconnect(req);
             serve_media_or_error(res, format.mime_type,
                 [router, &request_json](httplib::DataSink& sink) {
                     router->audio_speech(request_json, sink);

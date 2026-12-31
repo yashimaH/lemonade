@@ -74,6 +74,7 @@ public:
 
             openai_req[openai::embeddings::kInput.name] = req.arg(kInput);
 
+            auto cancel = cancel_on_disconnect(req);
             auto openai_response = ctx_.router->embeddings(openai_req);
 
             if (write_ollama_backend_error(openai_response, res)) return;

@@ -63,10 +63,11 @@ backend's hardware slot policy:
 ## Device Constraints
 
 <!-- BEGIN GENERATED: npu-exclusivity -->
-- **NPU Exclusivity:** `whispercpp`, `irodori`, `flm`, and `ryzenai-llm` are mutually exclusive on the NPU.
+- **NPU Exclusivity:** `whispercpp` and `ryzenai-llm` each need the NPU to themselves. `irodori` and `flm` can share it with each other, one model per model type.
 <!-- END GENERATED: npu-exclusivity -->
-    - Loading a model from one of these backends will automatically evict all NPU models from the other backends.
+    - Loading a model on the NPU automatically evicts the NPU models it cannot share with.
     - `flm` supports loading 1 ASR model, 1 LLM, and 1 embedding model on the NPU at the same time.
+    - `irodori` supports loading 1 TTS model on the NPU, alongside any `flm` models. While `flm` is using the NPU, speech is synthesized on the CPU instead. Its CPU backend does not use the NPU.
     - `ryzenai-llm` supports loading exactly 1 LLM, which uses the entire NPU.
     - `whispercpp` supports loading exactly 1 ASR model at a time, which uses the entire NPU.
 - **CPU/GPU:** No inherent limits beyond available RAM. Multiple models can coexist on CPU or GPU.

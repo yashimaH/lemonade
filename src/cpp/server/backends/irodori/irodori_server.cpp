@@ -33,12 +33,14 @@ namespace backends {
 
 namespace {
 
-bool is_openai_placeholder_voice(const std::string& voice) {
-    static const std::set<std::string> kOpenAiVoices = {
-        "alloy", "ash", "ballad", "coral", "echo", "fable",
+// Clients send these as defaults without knowing the engine. "af_heart" is the
+// Kokoro voice in the Omni text_to_speech tool definition.
+bool is_placeholder_voice(const std::string& voice) {
+    static const std::set<std::string> kPlaceholderVoices = {
+        "af_heart", "alloy", "ash", "ballad", "coral", "echo", "fable",
         "nova", "onyx", "sage", "shimmer", "verse",
     };
-    return kOpenAiVoices.count(voice) != 0;
+    return kPlaceholderVoices.count(voice) != 0;
 }
 
 std::string find_installed_irodori_binary(const BackendSpec& spec, const std::string& backend) {
@@ -95,7 +97,10 @@ IrodoriServer::IrodoriServer(const std::string& log_level,
     : WrappedServer("irodori-server", log_level, model_manager, backend_manager) {}
 
 DeviceType IrodoriServer::effective_device(const RecipeOptions& options) const {
-    return selected_backend(options) == "cpu" ? DEVICE_CPU : DEVICE_NPU;
+    // "auto" can resolve differently once the config changes, so a running process
+    // answers with the backend it was started on.
+    const std::string backend = active_backend_.empty() ? selected_backend(options) : active_backend_;
+    return backend == "cpu" ? DEVICE_CPU : DEVICE_NPU;
 }
 
 SlotPolicy IrodoriServer::effective_slot_policy(const RecipeOptions& options) const {
@@ -247,11 +252,11 @@ void IrodoriServer::audio_speech(const json& request, httplib::DataSink& sink) {
         tts_request["response_format"] = request["response_format"];
     }
 
-    // Default to "none" (and map OpenAI placeholder voice names when no custom voice is specified).
+    // Default to "none" (and map placeholder voice names when no custom voice is specified).
     std::string voice = "none";
     if (request.contains("voice") && request["voice"].is_string()) {
         std::string req_voice = request["voice"].get<std::string>();
-        if (!req_voice.empty() && !is_openai_placeholder_voice(req_voice)) {
+        if (!req_voice.empty() && !is_placeholder_voice(req_voice)) {
             voice = std::move(req_voice);
         }
     }
