@@ -4527,6 +4527,15 @@ if(BUILD_TESTING AND EXISTS "${_ROUTING_HELPER_RECONCILE_TEST_SRC}")
                     COMMAND test_routing_helper_reconcile)
 endif()
 
+# FastFlowLM and Irodori-TTS sharing the NPU: residency and request locking.
+set(_NPU_COEXISTENCE_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_npu_coexistence.cpp")
+if(BUILD_TESTING AND EXISTS "${_NPU_COEXISTENCE_TEST_SRC}")
+    add_executable(test_npu_coexistence test/cpp/test_npu_coexistence.cpp)
+    target_link_libraries(test_npu_coexistence PRIVATE lemonade-server-core)
+    add_dependencies(test_npu_coexistence copy_resources)
+    add_cpp_ci_test(NpuCoexistenceTest CI ON COMMAND test_npu_coexistence)
+endif()
+
 # Launch command bookkeeping: the command recorded at spawn must keep describing
 # the process currently held, so a restart replaces it and cleanup erases it.
 set(_LAUNCH_COMMAND_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_launch_command.cpp")

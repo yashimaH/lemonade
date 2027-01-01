@@ -94,6 +94,7 @@ protected:
     const RouteArg& model_arg() const override { return model_loading::kModel; }
 
     void run(RouteRequest& req, httplib::Response& res) override {
+        auto cancel = cancel_on_disconnect(req);
         auto response = ctx_.router->embeddings(req.body);
         if (response.contains("error")) {
             set_error_response(response, res, kBackendError);

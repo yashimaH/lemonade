@@ -640,14 +640,15 @@ int run() {
           !utils::validate_custom_args("--codec_decoder original", flags).empty() &&
           utils::validate_custom_args("--precision int8,attention=bf16", flags).empty());
 
-    Capture server;
+    backends::IrodoriServer idle("error", nullptr, nullptr);
     const RecipeOptions cpu("irodori", {{"irodori_backend", "cpu"}});
     const RecipeOptions npu("irodori", {{"irodori_backend", "npu"}});
     check("CPU Irodori leaves the NPU slot free",
-          server.effective_device(cpu) == DEVICE_CPU && server.effective_slot_policy(cpu) == SlotPolicy::Standard);
+          idle.effective_device(cpu) == DEVICE_CPU && idle.effective_slot_policy(cpu) == SlotPolicy::Standard);
     check("NPU Irodori shares by model type",
-          server.effective_device(npu) == DEVICE_NPU && server.effective_slot_policy(npu) == SlotPolicy::CoexistByType);
+          idle.effective_device(npu) == DEVICE_NPU && idle.effective_slot_policy(npu) == SlotPolicy::CoexistByType);
 
+    Capture server;
     const json request = {{"input", "test"}, {"voice", "alloy"}, {"model", "local"},
                           {"stream", true}, {"npu", true}, {"cfg_scale_text", 1.5},
                           {"speaker_kv_scale", 2}, {"sample_rate", 24000}};
@@ -662,6 +663,11 @@ int run() {
           server.forwarded.at("cfg_scale_text") == 1.5 && server.forwarded.at("speaker_kv_scale") == 2 &&
           server.forwarded.at("sample_rate") == 24000 && server.forwarded.at("voice") == "none" &&
           !server.forwarded.contains("model") && !server.forwarded.contains("stream"));
+    server.audio_speech({{"input", "test"}, {"voice", "af_heart"}}, sink);
+    check("the Omni default voice falls back to the Irodori default",
+          server.forwarded.at("voice") == "none");
+    server.audio_speech({{"input", "test"}, {"voice", "my-voice"}}, sink);
+    check("a custom voice is forwarded", server.forwarded.at("voice") == "my-voice");
     server.audio_speech(request, sink);
     check("speech resumes normal NPU use after contention", !server.forwarded.contains("npu"));
     return failures != 0;

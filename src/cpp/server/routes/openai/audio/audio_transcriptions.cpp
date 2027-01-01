@@ -106,6 +106,7 @@ protected:
         const std::string response_format =
             req.value(kResponseFormat, lemon::audio::ResponseFormat::JSON);
 
+        auto cancel = cancel_on_disconnect(req);
         auto response = ctx_.router->audio_transcriptions(req.body);
         if (response.contains("error")) {
             set_error_response(response, res, kBackendError);
